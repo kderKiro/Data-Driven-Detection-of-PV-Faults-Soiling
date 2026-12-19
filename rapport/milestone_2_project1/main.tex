@@ -1,0 +1,58 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\geometry{margin=1in}
+\title{Milestone 2: Day-Ahead Solar Irradiance Forecasting in Algeria}
+\author{Project 1}
+\date{Weeks 5--6 \enspace Draft}
+
+\begin{document}
+\maketitle
+
+\section{Objective}
+This study tests whether machine-learning models can forecast the next day's global horizontal irradiance (GHI) more accurately than simple baselines across Algerian regions. The comparison uses daily gridded estimates from NASA POWER.
+
+\section{Data and evaluation}
+The dataset covers 21 named sites in the North, Highlands and Sahara. Each row contains the current day's GHI, two daily lags, calendar features and the next day's GHI as the target. Units are kWh/m$^2$/day. The training targets end in 2020, validation targets cover 2021--2022, and 2023--2024 targets are reserved for final testing.
+
+The notebook uses four expanding-window splits on training dates. All sites for a given date stay in the same split. Final model comparisons in this draft use the validation period. The test CSV is not loaded.
+
+\section{Methods}
+Persistence predicts tomorrow's GHI using today's value. Climatology uses the training-period mean for the target's calendar month and day at each site. Matching month and day avoids shifting the baseline in leap years. Models use the current GHI, two daily lags and sine and cosine encodings of the day of year.
+
+We compare linear regression, with standardized inputs, and a random forest with 100 trees, maximum depth 12 and a minimum leaf size of 20. Forecast skill is defined as
+\[
+SS = 1 - \frac{\mathrm{RMSE}_{\mathrm{model}}}{\mathrm{RMSE}_{\mathrm{persistence}}}.
+\]
+Positive values indicate lower RMSE than persistence.
+
+\section{Validation results}
+\begin{table}[ht]
+\centering
+\begin{tabular}{lr}
+\toprule
+Method & RMSE (kWh/m$^2$/day) \\
+\midrule
+Persistence & 0.983 \\
+Climatology & 1.035 \\
+Linear regression & 0.877 \\
+Random forest & 0.871 \\
+\bottomrule
+\end{tabular}
+\caption{Overall validation RMSE, pooled across site-day rows.}
+\end{table}
+
+Both models improve on persistence. Overall skill is 0.107 for linear regression and 0.114 for the random forest. The forest's advantage over linear regression is small. Mean site-level skill for the forest is 0.120 in the North, 0.115 in the Highlands and 0.093 in the Sahara. These regional averages give each named site equal weight.
+
+\section{Limitations and next steps}
+NASA POWER provides gridded estimates, and the Bejaia/Setif and Constantine/Skikda pairs have identical GHI series. These pairs affect regional weighting and should be considered when interpreting results. Weather changes may contribute to forecast errors, but identifying their causes requires additional observations.
+
+Next, evaluate gradient boosting and feature importance, and explore solar-resource zoning. Keep the test period reserved until the final evaluation.
+
+\section*{Data source}
+NASA POWER Daily API, parameter \texttt{ALLSKY\_SFC\_SW\_DWN}. See \url{https://power.larc.nasa.gov/} and the project data metadata for the extraction details.
+
+\end{document}
