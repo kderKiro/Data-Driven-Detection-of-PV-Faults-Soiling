@@ -1,0 +1,99 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue}
+\title{Data-Driven Detection of Photovoltaic Faults and Soiling\\\large Milestone 2: Simulation, Indicators, and Module-Wise Validation}
+\author{Project 2}
+\date{December 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+This milestone evaluates whether electrical indicators extracted from simulated current--voltage (I--V) curves can distinguish healthy photovoltaic (PV) modules, uniform soiling, partial shading, increased series resistance, and reduced shunt resistance. Curves were generated with pvlib's CEC single-diode parameters for two training modules and one held-out module. We corrected an overly permissive step detector, tested sensitivity to realistic open-circuit-voltage measurement error, replaced an in-sample-only threshold comparison with module-transfer validation, and selected a final model without the idealized Voc ratio. The final model achieved macro-F1 0.872 in M1/M2 module-wise validation and 0.975 on the single held-out M3 test. These results are evidence on simulated curves, not field performance.
+\end{abstract}
+
+\section{Objective and project design}
+A PV fault can change the I--V curve in ways that depend on irradiance, cell temperature, module construction, and fault severity. This project tests a compact classifier for five operating conditions: healthy, uniform soiling, partial shading, increased series resistance ($R_s$), and reduced shunt resistance ($R_{sh}$). The goal of Milestone 2 is to build and validate a reproducible simulation pipeline while keeping the third module outside all training and model-selection steps.
+
+The three CEC database modules are:
+\begin{itemize}
+  \item M1: Canadian Solar CS5T-130M, monocrystalline silicon, 60 cells, approximately 130 W;
+  \item M2: Global Solar Energy FG-4BTM-185, thin film, 72 cells, approximately 184 W;
+  \item M3: Jinko Solar JKM220P-60, multicrystalline silicon, 60 cells, approximately 220 W.
+\end{itemize}
+M1 and M2 are the training modules. M3 is reserved for one final test after model selection. The different technologies and ratings make the M1/M2 transfer check more informative than a random curve split, although two training modules cannot represent the full diversity of fielded PV hardware.
+
+\section{Simulation and data}
+The simulation uses pvlib's implementation of the CEC single-diode model. Each module is represented by three equal cell strings with bypass diodes. Partial shading lowers irradiance on one string; uniform soiling lowers irradiance on all strings; series resistance multiplies $R_s$; and shunt faults divide $R_{sh}$. For each module and each class, 200 curves were generated, for 3,000 curves in total. Irradiance $G$ ranges from 200 to 1,000 W/m$^2$, temperature $T$ from 15 to 70 $^\circ$C, and measurement noise is independent current noise with standard deviation between 0.5\% and 1.0\% of $I_{sc}$. The random seed is 42.
+
+Curves are resampled to 100 voltage points. Extracted values include $I_{sc}$, $V_{oc}$, maximum power $P_{mp}$, fill factor (FF), slopes near the short-circuit and open-circuit ends, a step count, and ratios to a healthy curve simulated for the same module, irradiance, and temperature. These ratios reduce scale differences between modules, but their realism depends on whether the sensor quantity itself is noisy.
+
+\section{Robust step detection}
+The first detector was based on local slope minima and marked non-shading curves as stepped. The replacement smooths current with a 9-point Savitzky--Golay filter, computes the I--V slope, and compares each local slope dip with the median slope in a surrounding 9-point neighborhood. It counts a step only when the excess drop over three voltage samples is at least 6\% of $I_{sc}$. The final high-voltage knee is excluded to avoid treating the normal knee as a step.
+
+On the regenerated data, the detector marks zero of 600 healthy curves, zero of 600 soiled curves, zero of 600 series-resistance curves, and zero of 600 shunt-resistance curves as stepped. It detects 572 of 600 partial-shading curves (95.3\%). The 28 missed shading curves have steps below the conservative threshold. This change removes the previous false-step mechanism that could route unrelated faults to the shading class, while making the tradeoff explicit.
+
+\section{Threshold rule and physical interpretation}
+The threshold classifier follows the observable I--V signatures. A localized step suggests bypass-diode activation under partial shading. A more negative low-voltage slope suggests shunt leakage. Uniform soiling reduces current and $r_{Isc}$ while generally preserving fill factor. Increased $R_s$ degrades the knee and maximum-power region, reducing FF and $r_{Pmp}$ and changing the high-voltage slope.
+
+Every numeric boundary is now learned from healthy curves in the source module: the 5th percentile for the low-voltage slope, $r_{Isc}$, $r_{FF}$, and $r_{Pmp}$, and the 95th percentile for the high-voltage slope. These quantiles define an empirical healthy envelope; the previous hand-set offsets of 0.05 and 0.10 were removed. In transfer validation, thresholds learned from healthy M1 and applied to M2 achieved macro-F1 0.580. Thresholds learned from healthy M2 and applied to M1 achieved 0.931. This asymmetry exposes the limited transferability of a simple physical rule. The former 0.834 result was in-sample and is not presented as a generalization score.
+
+\section{Model validation and Voc realism}
+The five-class label distribution is balanced in each module (200 curves per class). Model selection uses GroupKFold with two folds: train on one of M1/M2, validate on the other, and reverse. The primary metric is macro-F1, so each class contributes equally. M3 is excluded from this selection.
+
+The earlier tuned boosting result of 0.996 macro-F1 depended on an exact $r_{Voc}$ ratio. The healthy reference and simulated measurement shared the same idealized Voc calculation, and $r_{Voc}$ was exactly 1.0 for all 600 healthy and all 600 series-resistance curves. That is not a physically credible sensor assumption. We therefore ran validation with (a) the idealized feature, (b) multiplicative 0.2\% Gaussian error added to validation $r_{Voc}$, and (c) $r_{Voc}$ excluded. The historic 0.996 value is retained only as an idealized upper bound; the refreshed idealized scores after the detector update are also shown for context.
+
+\begin{table}[h]
+\centering
+\caption{Refreshed module-wise validation on M1 and M2.}
+\begin{tabular}{llrr}
+\hline
+Model & $r_{Voc}$ condition & Macro-F1 & Accuracy\\
+\hline
+Gradient Boosting (tuned) & Idealized & 0.956 & 0.956\\
+Random Forest (tuned) & Idealized & 0.951 & 0.951\\
+Random Forest (tuned) & 0.2\% validation error & 0.902 & 0.901\\
+Gradient Boosting (tuned) & 0.2\% validation error & 0.867 & 0.872\\
+Random Forest (tuned) & Excluded & \textbf{0.872} & \textbf{0.872}\\
+Gradient Boosting (tuned) & Excluded & 0.862 & 0.865\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/w8_confusion_matrices.png}
+\caption{Out-of-fold confusion matrices for the tuned models on M1/M2, before the final no-$r_{Voc}$ selection.}
+\end{figure}
+
+The final choice is the tuned Random Forest with $r_{Voc}$ excluded, because it has the highest macro-F1 in the robust, no-$r_{Voc}$ validation setting. Its parameters are 150 trees, unlimited maximum depth, and one sample per leaf. The stored artifact \texttt{data/modele\_final.joblib} contains the fitted estimator, the exact nine-variable list, and validation metadata. The feature list is \texttt{FF}, \texttt{pente\_isc}, \texttt{pente\_voc}, \texttt{n\_marches}, \texttt{r\_Isc}, \texttt{r\_Pmp}, \texttt{r\_FF}, \texttt{G}, and \texttt{T}.
+
+\section{One-time test on M3}
+After selection, the model was loaded from the saved artifact and evaluated once on the 1,000 M3 curves. The final model obtained accuracy 0.975 and macro-F1 0.975, compared with 0.915 macro-F1 for the threshold rule. Healthy, soiled, and shaded curves were all classified correctly. Of the 200 series-resistance curves, 192 were correct, with 2 predicted as soiling, 3 as shading, and 3 as shunt resistance. Of the 200 shunt-resistance curves, 183 were correct and 17 were predicted as series resistance.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/S9_confusion_test_M3.png}
+\caption{Confusion matrices for the threshold rule and selected model on M3.}
+\end{figure}
+
+A test with 80\% healthy curves produced 0.933 macro-F1 for the selected model, zero false alarms on healthy curves, and detection of all simulated faults. The threshold rule achieved 0.763 macro-F1 and had a 15\% false-alarm rate on healthy M3 curves. These figures depend on the synthetic class balance and the defined sampling procedure; they are not field alarm-rate estimates.
+
+\section{Limitations and next steps}
+The results rely on a single-diode simulation and three CEC module models. The training data include one fault at a time, simplified parameter ranges, one fixed noise model, and no sensor calibration drift, wiring losses, inverter effects, or environmental transients. M1/M2 validation contains only two module groups, so cross-validation uncertainty is high and cannot support broad claims about unseen technologies. The M3 result is a single held-out simulated module, not an independent field deployment.
+
+A next experiment should add measured I--V curves from multiple module technologies and field sensors, estimate uncertainty in $V_{oc}$ and other indicators, and validate across sites and acquisition devices. Fault combinations and changing severity should also be represented. The robust model should be recalibrated only with training data and evaluated on a new, untouched field cohort.
+
+\section{Conclusion}
+Module-aware ratios and I--V shape indicators support useful classification on the simulated dataset, but the initial near-perfect score overstated practical reliability because it relied on an exact Voc ratio. Removing that feature gives a more credible M1/M2 validation macro-F1 of 0.872. The corrected step detector eliminates false step positives in non-shading simulations and retains 95.3\% shading detection. The final model and its feature list are saved, the threshold rule is assessed by module transfer, and the held-out M3 test is documented as a one-time simulated test.
+
+\begin{thebibliography}{9}
+\bibitem{deSoto} W. De Soto, S. A. Klein, and W. A. Beckman, ``Improvement and validation of a model for photovoltaic array performance,'' \emph{Solar Energy}, vol. 80, no. 1, pp. 78--88, 2006.
+\bibitem{pvlib} W. F. Holmgren, C. W. Hansen, and M. A. Mikofski, ``pvlib python: a python package for modeling solar energy systems,'' \emph{Journal of Open Source Software}, vol. 3, no. 29, p. 884, 2018.
+\bibitem{breiman} L. Breiman, ``Random forests,'' \emph{Machine Learning}, vol. 45, pp. 5--32, 2001.
+\end{thebibliography}
+\end{document}
